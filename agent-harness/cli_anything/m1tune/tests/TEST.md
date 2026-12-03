@@ -110,3 +110,26 @@ A2L and TuneConfig found.
 
 **Not yet verified:** anything that talks to the real COM API. Run
 `test_full_e2e.py` on the M1 Tune PC and append the output here.
+
+### Real M1 Tune run — 2026-12-03, DESKTOP-FIFTUDQ (Windows, Python 3.13.17, comtypes 1.5.0)
+
+Read-only (`M1TUNE_READONLY=1`, no `--yes`, no `M1TUNE_E2E_WRITE`).
+
+* `doctor`: type library registered (versions 1.4, 1.5, 1.6), **COM connected**,
+  `api_licence: false`, `installed_packages: 0`, `devices: 0` → `live_ready: false`
+  (exit 2). The 0 counts while 36 packages exist on disk suggest Tune hides
+  data from the API without the licence.
+* `app status`, `package list`, `package recent`, `ecu list`: exit 1 with the
+  licence BackendError (no COM exception).
+* `test_full_e2e.py` with `M1TUNE_E2E=1`: 4 failed (all on the licence check),
+  1 skipped (write test). Expected until the Tune API licence is activated.
+* `inspect scan` on `Documents\MoTeC\M1\Packages`: **36/36 packages parsed, 0 errors**
+  (Brazil Stock Car LT1, M142; firmware 01.01.0114 / 01.01.0115 / 01.11.0170).
+* Interfaces in the type library: IMtcAdjustItem, IMtcApplication,
+  IMtcAutoLoginManager, IMtcChannel(s), IMtcDAQ, IMtcDAQValue, IMtcDataArray(2),
+  IMtcDataLayer(s), IMtcDevice(s), IMtcEnumeration(s), IMtcEnumerator,
+  IMtcInstalledPackages, IMtcM1BuildApplication, IMtcM1TuneApplication(0/1),
+  IMtcMarker*, IMtcMinMaxValidator, IMtcPackage(1/2/3), IMtcPackageInfo(1),
+  IMtcPackages(1/2), IMtcParameter(s), IMtcQueryAPI, IMtcRange*, IMtcRecentFile(s),
+  IMtcSite, IMtcSiteValue, IMtcTable, IMtcTableAxis, IMtcTableAxisShape,
+  IMtcTables; coclasses Tune, Tune0, Tune1, Tune2.

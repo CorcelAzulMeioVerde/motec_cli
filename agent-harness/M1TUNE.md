@@ -13,7 +13,7 @@ C:\Program Files\MoTeC\M1\Tune\1.5\Samples\TuneAPI\C#\OleMessageFilter.cs
 * Type library: `M1Tune`, GUID `{A4C70054-9469-4E93-99AC-F5D16CBDC31E}`
 * Coclass `Tune`; main interface `IMtcM1TuneApplication1`
 * Secondary interfaces used via cast: `IMtcPackages2`, `IMtcPackage3`
-* Licence gate: `IsActivated()` must be true (separate "Tune API licence")
+* Licence gate: `IsActivated()` must be true (separate "Tune API licence"). Verified 2026-12-03: without it COM connects but the API reports 0 installed packages and 0 devices.
 * Out-of-process server with GUI: calls can be rejected while Tune shows a
   modal dialog (`RPC_E_CALL_REJECTED`), hence the retry in `retry_busy`.
 
