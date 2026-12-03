@@ -5,3 +5,4 @@ build/
 dist/
 *.m1pkg
 *.m1pkg-archive
+*.m1cfg
