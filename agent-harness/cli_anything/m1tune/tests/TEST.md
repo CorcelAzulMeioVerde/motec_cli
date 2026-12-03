@@ -133,3 +133,23 @@ Read-only (`M1TUNE_READONLY=1`, no `--yes`, no `M1TUNE_E2E_WRITE`).
   IMtcPackages(1/2), IMtcParameter(s), IMtcQueryAPI, IMtcRange*, IMtcRecentFile(s),
   IMtcSite, IMtcSiteValue, IMtcTable, IMtcTableAxis, IMtcTableAxisShape,
   IMtcTables; coclasses Tune, Tune0, Tune1, Tune2.
+
+## Config route (.m1cfg, no licence) — 2026-12-03
+
+New: `core/m1cfg.py`, `utils/gui_backend.py`, CLI group `config`,
+`tests/test_m1cfg.py` (unit + CLI, synthetic export), `tests/test_gui_e2e.py`
+(opt-in `M1TUNE_GUI_E2E=1`, real Tune window: export + import inspect, never imports).
+
+```
+M1TUNE_TEST_CFG=<real export> pytest -q cli_anything/m1tune/tests
+87 passed, 8 skipped in 0.36s        (skips: COM E2E x5, GUI E2E x2, real .m1pkg x1)
+```
+
+Real export from the PC (2,802,831 bytes, 1217 parameters, 162 tables, 31842
+cells): parse 0.13 s, **byte-identical** re-serialisation, all f32/s32/u32/s32e7
+values re-encode to the same text, CSV export → import of
+`Ignition.Timing.Main` (31×21×2) gives a byte-identical file. Checked against
+the package catalog: 397/397 enum values are valid options; units match.
+
+**Not yet verified:** `config export`, `config import`, `config gui-status` on
+the real Tune window (`test_gui_e2e.py`).

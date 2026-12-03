@@ -18,8 +18,9 @@ import sys
 import click
 
 from cli_anything.m1tune import __version__
-from cli_anything.m1tune.core import journal, ops, pkgfile, tablecsv
+from cli_anything.m1tune.core import journal, m1cfg, ops, pkgfile, tablecsv
 from cli_anything.m1tune.utils import tune_backend
+from cli_anything.m1tune.utils.gui_backend import GuiError
 from cli_anything.m1tune.utils.tune_backend import BackendError
 
 CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"]}
@@ -70,8 +71,8 @@ def handle_errors(fn):
         ctx = click.get_current_context()
         try:
             return fn(*args, **kwargs)
-        except (BackendError, pkgfile.PackageFormatError, ValueError, OSError) as e:
-            _fail(ctx, str(e), type(e).__name__)
+        except (BackendError, GuiError, pkgfile.PackageFormatError, ValueError, KeyError, OSError) as e:
+            _fail(ctx, str(e.args[0]) if isinstance(e, KeyError) and e.args else str(e), type(e).__name__)
         except Exception as e:  # COM errors carry useful text; never hide them
             _fail(ctx, f"{type(e).__name__}: {e}", "COMError")
     return wrapper
@@ -723,6 +724,305 @@ def inspect_describe(ctx, pkg, name):
     if obj is None:
         raise BackendError(f"{name!r} not found; try 'inspect objects --search'")
     out(ctx).emit(obj.to_dict(with_help=True))
+
+
+# ---------------------------------------------------------------- config (.m1cfg, no licence)
+def _cfg_catalog(pkg):
+    if not pkg:
+        return None
+    from cli_anything.m1tune.core.catalog import Catalog
+    return Catalog.from_package(pkg)
+
+
+def _cfg_check(cat, name: str, values: list):
+    """Validate values (internal units) against the package catalog: min/max, enum names."""
+    if cat is None:
+        return
+    obj = cat.get(name) or (cat.get(name[:-6]) if name.endswith(".Value") else None)
+    if obj is None:
+        raise BackendError(f"{name!r} is not in the package catalog; cannot check limits")
+    for v in values:
+        if obj.enum:
+            names = {e["name"].lower() for e in obj.enum}
+            if str(v).lower() not in names:
+                raise BackendError(f"{v!r} is not a valid option of {name}: "
+                                   + ", ".join(e["name"] for e in obj.enum[:30]))
+        elif isinstance(v, (int, float)):
+            from cli_anything.m1tune.core.catalog import check_value
+            err = check_value(obj, v)
+            if err:
+                raise BackendError(err)
+
+
+def _cfg_save(ctx, cfg, src, output, in_place, result):
+    if not output and not in_place:
+        raise BackendError("give -o OUT.m1cfg (or --in-place to overwrite the input)")
+    dest = src if in_place else output
+    cfg.save(dest)
+    result["written"] = os.path.abspath(dest)
+    out(ctx).emit(result)
+
+
+def _cfg_value(item, raw: str, display: bool):
+    if item.type == "enum":
+        return raw
+    unit = item.unit
+    v = float(raw) if item.type in ("f32", "s32e7") else raw
+    return m1cfg.from_display(unit, v) if display else v
+
+
+def _gui(ctx):
+    from cli_anything.m1tune.utils.gui_backend import TuneGui
+    return TuneGui(timeout=ctx.find_root().obj.get("gui_timeout", 30.0)).connect()
+
+
+_cfg_out = click.option("-o", "--output", type=click.Path(dir_okay=False),
+                        help="Write the edited configuration here.")
+_cfg_inplace = click.option("--in-place", is_flag=True, help="Overwrite the input file.")
+_cfg_check_opt = click.option("--check", "check_pkg", type=click.Path(exists=True, dir_okay=False),
+                              help="Validate min/max and enum options against this .m1pkg.")
+_cfg_display = click.option("--display-units", is_flag=True,
+                            help="Values in user units (rpm, kPa, km/h) instead of M1 internal "
+                                 "units (deg/s, Pa, m/s).")
+_cfg_file = click.argument("cfg", type=click.Path(exists=True, dir_okay=False))
+
+
+@cli.group()
+def config():
+    """Configuration files (.m1cfg) via M1 Tune's own Export/Import menus. No API licence.
+
+    'export' and 'import' drive the Tune window (Windows, PC must be idle);
+    everything else works offline on the file, any OS.
+    """
+
+
+@config.command("gui-status")
+@click.pass_context
+@handle_errors
+def config_gui_status(ctx):
+    """Is M1 Tune running and idle (no dialog open)?"""
+    out(ctx).emit(_gui(ctx).status())
+
+
+@config.command("export")
+@click.argument("path", type=click.Path(dir_okay=False))
+@click.option("--overwrite", is_flag=True, help="Replace PATH if it exists.")
+@click.pass_context
+@handle_errors
+def config_export(ctx, path, overwrite):
+    """File > Export Configuration (all items) of the open package to PATH."""
+    res = _gui(ctx).export_config(path, overwrite)
+    res.update(m1cfg.load(res["path"]).counts())
+    out(ctx).emit(res)
+
+
+@config.command("import")
+@click.argument("path", type=click.Path(exists=True, dir_okay=False))
+@click.option("--yes", is_flag=True, help="Really import (changes the open package).")
+@click.pass_context
+@handle_errors
+def config_import(ctx, path, yes):
+    """File > Import Configuration from PATH.
+
+    Without --yes it walks the dialogs, cancels at the confirmation and reports
+    what Tune showed. With --yes it imports. M1 Tune's Package Auto Save then
+    persists the change into the package.
+    """
+    m1cfg.load(path)  # refuse files we cannot parse
+    if yes:
+        guard_write(ctx, "import a configuration")
+    res = _gui(ctx).import_config(path, apply=yes)
+    if yes:
+        res["note"] = ("Imported into the open package. Tune's Package Auto Save will save it; "
+                       "nothing is sent to the ECU until you Send the package.")
+    out(ctx).emit(res)
+
+
+@config.command("summary")
+@_cfg_file
+@click.pass_context
+@handle_errors
+def config_summary(ctx, cfg):
+    """Counts and header of a .m1cfg."""
+    c = m1cfg.load(cfg)
+    out(ctx).emit({"file": os.path.abspath(cfg), **c.attrs, **c.counts()})
+
+
+@config.command("list")
+@_cfg_file
+@click.option("--search", "text", help="Words that must all appear in the name.")
+@click.option("--kind", type=click.Choice(["parameter", "table"]))
+@click.option("--limit", type=int, default=50, show_default=True)
+@click.pass_context
+@handle_errors
+def config_list(ctx, cfg, text, kind, limit):
+    """Items in the file with their values (parameters) or shapes (tables)."""
+    c = m1cfg.load(cfg)
+    rows = []
+    for i in c.search(text, kind, limit if limit > 0 else None):
+        if isinstance(i, m1cfg.Parameter):
+            rows.append({"kind": "parameter", "name": i.name, "value": i.value,
+                         "unit": i.unit, "type": i.type})
+        else:
+            rows.append({"kind": "table", "name": i.name, "shape": list(i.shape),
+                         "unit": i.body.unit, "type": i.body.type})
+    out(ctx).emit(rows)
+
+
+@config.command("get")
+@_cfg_file
+@click.argument("name")
+@_cfg_display
+@click.option("--csv", "csv_path", type=click.Path(dir_okay=False), help="Tables: write CSV here.")
+@click.pass_context
+@handle_errors
+def config_get(ctx, cfg, name, display_units, csv_path):
+    """One parameter value or a whole table (values[z][y][x])."""
+    item = m1cfg.load(cfg).find(name)
+    d = item.to_dict()
+    if display_units:
+        conv = m1cfg.to_display
+        if d["kind"] == "parameter":
+            d["value"], d["unit"] = conv(d["unit"], d["value"]), m1cfg.display_unit(d["unit"])
+        else:
+            for a in ("x", "y", "z"):
+                if d.get(a):
+                    u = d[a]["unit"]
+                    d[a]["values"] = [conv(u, v) for v in d[a]["values"]]
+                    d[a]["unit"] = m1cfg.display_unit(u)
+            u = d["unit"]
+            d["values"] = [[[conv(u, v) for v in row] for row in blk] for blk in d["values"]]
+            d["unit"] = m1cfg.display_unit(u)
+    if d["kind"] == "table" and csv_path:
+        with open(csv_path, "w", newline="", encoding="utf-8") as f:
+            f.write(tablecsv.to_csv(d))
+        d = {"name": d["name"], "shape": d["shape"], "csv": os.path.abspath(csv_path)}
+    out(ctx).emit(d, _print_table_grid if d.get("kind") == "table" else None)
+
+
+@config.command("set", context_settings={"ignore_unknown_options": True})
+@_cfg_file
+@click.argument("name")
+@click.argument("value")
+@_cfg_out
+@_cfg_inplace
+@_cfg_check_opt
+@_cfg_display
+@click.pass_context
+@handle_errors
+def config_set(ctx, cfg, name, value, output, in_place, check_pkg, display_units):
+    """Set a parameter in the file (enum text, number, 0x.. for u32)."""
+    c = m1cfg.load(cfg)
+    p = c.find(name, "parameter")
+    v = _cfg_value(p, value, display_units)
+    _cfg_check(_cfg_catalog(check_pkg), p.name, [m1cfg.decode(p.type, m1cfg.encode(p.type, v, p.cell.raw))])
+    _cfg_save(ctx, c, cfg, output, in_place, c.set_parameter(p.name, v))
+
+
+@config.command("cells", context_settings={"ignore_unknown_options": True})
+@_cfg_file
+@click.argument("name")
+@click.argument("cells", nargs=-1, required=True)
+@_cfg_out
+@_cfg_inplace
+@_cfg_check_opt
+@_cfg_display
+@click.pass_context
+@handle_errors
+def config_cells(ctx, cfg, name, cells, output, in_place, check_pkg, display_units):
+    """Set table cells: CELLS like 3,2=14.5 (x,y[,z]=value, zero-based)."""
+    c = m1cfg.load(cfg)
+    t = c.find(name, "table")
+    parsed = [_parse_cell(s) for s in cells]
+    if display_units:
+        parsed = [(x, y, z, m1cfg.from_display(t.body.unit, v)) for x, y, z, v in parsed]
+    _cfg_check(_cfg_catalog(check_pkg), t.name, [v for *_, v in parsed])
+    _cfg_save(ctx, c, cfg, output, in_place, c.set_cells(t.name, parsed))
+
+
+@config.command("axis", context_settings={"ignore_unknown_options": True})
+@_cfg_file
+@click.argument("name")
+@click.argument("axis", type=click.Choice(["x", "y", "z", "X", "Y", "Z"]))
+@click.argument("values")
+@_cfg_out
+@_cfg_inplace
+@_cfg_display
+@click.pass_context
+@handle_errors
+def config_axis(ctx, cfg, name, axis, values, output, in_place, display_units):
+    """Replace axis breakpoints (comma separated, same count as now)."""
+    c = m1cfg.load(cfg)
+    t = c.find(name, "table")
+    p = t.part(axis.upper())
+    if p is None:
+        raise BackendError(f"{t.name} has no {axis.upper()} axis")
+    vals = [s.strip() for s in values.split(",") if s.strip()]
+    if p.type != "enum":
+        vals = [float(v) for v in vals]
+        if display_units:
+            vals = [m1cfg.from_display(p.unit, v) for v in vals]
+    _cfg_save(ctx, c, cfg, output, in_place, c.set_axis(t.name, axis, vals))
+
+
+@config.command("table-import")
+@_cfg_file
+@click.argument("name")
+@click.argument("csv_path", type=click.Path(exists=True, dir_okay=False))
+@_cfg_out
+@_cfg_inplace
+@_cfg_check_opt
+@_cfg_display
+@click.pass_context
+@handle_errors
+def config_table_import(ctx, cfg, name, csv_path, output, in_place, check_pkg, display_units):
+    """Replace a table body from CSV (layout of 'config get --csv'); axes are not changed."""
+    c = m1cfg.load(cfg)
+    t = c.find(name, "table")
+    with open(csv_path, encoding="utf-8") as f:
+        grid = tablecsv.parse_csv(f.read())
+    cells = tablecsv.cells_from_grid(grid, t.shape)
+    if display_units:
+        cells = [(x, y, z, m1cfg.from_display(t.body.unit, v)) for x, y, z, v in cells]
+    _cfg_check(_cfg_catalog(check_pkg), t.name, [v for *_, v in cells])
+    _cfg_save(ctx, c, cfg, output, in_place, c.set_cells(t.name, cells))
+
+
+@config.command("diff")
+@click.argument("a", type=click.Path(exists=True, dir_okay=False))
+@click.argument("b", type=click.Path(exists=True, dir_okay=False))
+@click.option("--tol", type=float, default=0.0, help="Relative tolerance for numbers.")
+@click.option("--max-cells", type=int, default=50, show_default=True,
+              help="Cells listed per table (0 = all).")
+@click.pass_context
+@handle_errors
+def config_diff(ctx, a, b, tol, max_cells):
+    """What changed from A to B."""
+    d = m1cfg.diff(m1cfg.load(a), m1cfg.load(b), tol)
+    if max_cells > 0:
+        for ch in d["changed"]:
+            if "cells" in ch and len(ch["cells"]) > max_cells:
+                ch["cells"] = ch["cells"][:max_cells]
+                ch["truncated"] = True
+    out(ctx).emit(d)
+
+
+@config.command("changes")
+@click.argument("base", type=click.Path(exists=True, dir_okay=False))
+@click.argument("edited", type=click.Path(exists=True, dir_okay=False))
+@click.option("-o", "--output", required=True, type=click.Path(dir_okay=False))
+@click.pass_context
+@handle_errors
+def config_changes(ctx, base, edited, output):
+    """Write only the items of EDITED that differ from BASE (smaller file to import)."""
+    a, b = m1cfg.load(base), m1cfg.load(edited)
+    d = m1cfg.diff(a, b)
+    names = [ch["name"] for ch in d["changed"]] + d["only_in_b"]
+    if not names:
+        raise BackendError("no differences; nothing to write")
+    sub = b.subset(names)
+    sub.save(output)
+    out(ctx).emit({"written": os.path.abspath(output), "items": names, **sub.counts()})
 
 
 # ---------------------------------------------------------------- repl

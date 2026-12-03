@@ -1,17 +1,18 @@
 ---
 name: "cli-anything-m1tune"
-description: "Drive MoTeC M1 Tune (ECU calibration) from the command line: load packages, connect to the ECU, read live channels, read/write parameters and tables, reshape axes, CSV import/export, undo; plus offline .m1pkg inspection (metadata, A2L, object catalog with units/limits). Use when asked to read or change an M1 tune, or to look up M1 parameters/tables."
+description: "Drive MoTeC M1 Tune (ECU calibration) from the command line. Without a Tune API licence: export the full configuration (.m1cfg) through Tune's own menus, read/edit/diff parameters and tables in it, import it back. With the licence: load packages, connect to the ECU, read live channels, read/write parameters and tables, reshape axes, CSV import/export, undo; plus offline .m1pkg inspection (metadata, A2L, object catalog with units/limits). Use when asked to read or change an M1 tune, or to look up M1 parameters/tables."
 ---
 
 # cli-anything-m1tune
 
-CLI for **MoTeC M1 Tune 1.5** built on MoTeC's official COM API ("Tune API"),
-following the CLI-Anything methodology. Every command supports `--json`.
+CLI for **MoTeC M1 Tune 1.5** following the CLI-Anything methodology.
+Every command supports `--json`.
 
-## Two modes
+## Modes
 
 | Mode | Needs | Commands |
 |------|-------|----------|
+| config | file commands: any OS. `config export/import/gui-status`: Windows, M1 Tune open and idle | `config ...` |
 | live | Windows, M1 Tune 1.5 installed, **Tune API licence**, `comtypes` | `app`, `workspace`, `package`, `ecu`, `login`, `channel`, `param`, `table`, `history` |
 | offline | any OS, a `.m1pkg` file | `inspect ...` (read-only) |
 
@@ -31,7 +32,41 @@ cli-anything-m1tune --json doctor     # exit 0 only when live_ready is true
   `inspect describe PKG "Ignition Timing Main"`.
   Catalog units are **device units** (e.g. engine speed in deg/s, not rpm).
 
-## Typical workflow
+## Config workflow (no licence; use this first)
+
+Values are in M1 **internal units** (engine speed deg/s, pressure Pa, speed
+m/s) unless `--display-units` (rpm, kPa, km/h). Names are dotted
+(`Ignition.Timing.Main`); display names with spaces also work.
+
+```bash
+M=cli-anything-m1tune
+$M --json config gui-status                      # Tune running, no dialog open?
+$M --json config export C:\motec-cap\base.m1cfg  # File > Export Configuration (all)
+$M --json config list base.m1cfg --search "ignition timing" --kind table
+$M --json config get base.m1cfg "ADR CAN ID"
+$M --json config get base.m1cfg "Ignition Timing Main" --display-units   # values[z][y][x]
+$M config get base.m1cfg "Ignition Timing Main" --csv ign.csv
+$M --json config set base.m1cfg "Engine Run Delay" 0.5 -o new.m1cfg --check PKG.m1pkg
+$M --json config cells new.m1cfg "Ignition Timing Main" 3,2,0=14.5 --in-place --check PKG.m1pkg
+$M --json config table-import new.m1cfg "Ignition Timing Main" ign.csv --in-place
+$M --json config axis new.m1cfg "Idle Target" x 0,40,80 --in-place   # same site count as now
+$M --json config diff base.m1cfg new.m1cfg       # review with the user
+$M --json config changes base.m1cfg new.m1cfg -o apply.m1cfg   # only changed items
+$M --json config import apply.m1cfg              # walks dialogs, cancels, reports
+$M --json config import apply.m1cfg --yes        # imports into the open package
+```
+
+Rules for `config`:
+
+1. Always `config export` a fresh base right before editing; never edit an old export.
+2. Show `config diff` to the user and get an explicit OK before `config import --yes`.
+   Tune's Package Auto Save then writes the change into the package.
+3. Pass `--check PKG.m1pkg` (the package that is open) to validate min/max and enum options.
+4. Axis edits keep the number of sites; resizing an axis must be done in Tune.
+5. `export`/`import` move the mouse: the PC must not be in use. If a dialog is
+   left open the command reports it; a person closes it.
+
+## COM API workflow (needs the Tune API licence)
 
 ```bash
 M=cli-anything-m1tune

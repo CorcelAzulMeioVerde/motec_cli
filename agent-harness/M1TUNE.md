@@ -45,7 +45,7 @@ We bind with `comtypes` (type-library binding like the C# interop) and use
 
 ## Known limits / open questions
 
-1. Requires the Tune API licence. Not verified on the target PC yet.
+1. Requires the Tune API licence. Verified 2026-12-03: the target PC has none.
 2. Windows only; Tune runs with its GUI (no headless mode).
 3. `RetrieveLogData` opens a dialog that needs a person.
 4. The sample writes parameters via `Site.Device.Value` and table cells via
@@ -55,3 +55,54 @@ We bind with `comtypes` (type-library binding like the C# interop) and use
    the sample always connects first.
 6. Display-name lookup for parameters/tables is what the sample uses; whether
    dotted names are also accepted by `Parameters[...]` is untested.
+
+## Route without the API licence: Export/Import Configuration (GUI)
+
+The target PC has no Tune API licence (`IsActivated()` is false; the API then
+shows 0 packages). The licence-free route uses M1 Tune's own menus, which any
+user can click:
+
+* **File > Export Configuration...** → dialog "Export Configuration"
+  (radio *Export All Items* / *Export Selected Items*, checkboxes *Show invalid
+  items* / *Show difference items*, button *Export...* id 1) → Windows save
+  dialog "Export M1 Configuration" (type *M1 Configuration (\*.m1cfg)*, file
+  name box id 1148, *Save* id 1) → message box "Export Succeeded".
+* **File > Import Configuration...** → dialog sequence **not observed yet**.
+  `config import` without `--yes` walks it and cancels at the confirmation, so
+  the first run on the PC records it. Unknown dialogs are left open and
+  reported, never clicked.
+* Menus: the menu bar is a custom `MtcCommandBar`; a mouse click on *File*
+  opens a standard `#32768` popup. Its HMENU (MN_GETHMENU) gives the item
+  list; the item is clicked at `GetMenuItemRect`. Keyboard access keys are
+  ambiguous (*Open &ECU* and *&Export Configuration* share E) and keys typed
+  into a focused grid can change values (Z, I, H, =, Backspace, Del, PgUp/PgDn,
+  Space, F2), so the driver uses clicks only, with Alt+F only as a fallback to
+  open the menu.
+* Values inside Tune's grids are owner-drawn and not exposed to UI Automation;
+  the `.m1cfg` is the only complete, structured read path without the API.
+* Tune options seen on the PC: **Package Auto Save every 60 s** (an import is
+  saved into the package within a minute), default login *Category 2026*.
+  *File > Export Data* is disabled; *Print to Clipboard* gives only an image.
+
+### .m1cfg format (observed, M1 Tune 1.5)
+
+See `core/m1cfg.py`. XML, LF, one-space indent, every value in CDATA on its own
+line. `<Parameter Name=dotted><Cell Type [Unit]>`; `<Table Name>` with
+`<X>/<Y>/<Z>/<Body>` each holding `<Cells Type Unit>` of `<Cell Site="x,y,z"
+[State]>`. Types: `enum` (option text), `f32` (`%.17e` of the float32 value),
+`s32`, `u32` (hex, width kept), `s32e7` (integer = degrees × 1e7, inferred
+from GPS coordinates). `State="4"` appears on some cells; its meaning is
+unknown and it is preserved. Units are internal (deg/s, Pa, m/s, ratio, C, V,
+s, LA). A real export of 2.8 MB (1217 parameters, 162 tables, 31842 table
+cells) re-serialises byte for byte, and every number re-encodes to the same
+text. Enum texts and units match the package TuneConfig catalog (397/397 enum
+values valid; 1167/1217 parameter names found, the 50 missing are
+`...Calibration.Proxy` items).
+
+### Open questions for the GUI route
+
+1. The Import Configuration dialog sequence (first `config import` run records it).
+2. Whether Import accepts a partial file (only changed items, `config changes`)
+   or needs the full file. Both are supported; the partial file is the default
+   suggestion because it touches less.
+3. Whether Import respects security groups / locked items the same way the GUI does.

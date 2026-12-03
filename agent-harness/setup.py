@@ -11,7 +11,7 @@ with open("cli_anything/m1tune/README.md", encoding="utf-8") as fh:
 
 setup(
     name="cli-anything-m1tune",
-    version="0.1.0",
+    version="0.2.0",
     description="Agent-native CLI for MoTeC M1 Tune (COM API) with offline .m1pkg inspection",
     long_description=long_description,
     long_description_content_type="text/markdown",
@@ -22,6 +22,7 @@ setup(
         "click>=8.0.0",
         "prompt-toolkit>=3.0.0",
         "comtypes>=1.2.0; sys_platform == 'win32'",
+        "pywinauto>=0.6.8; sys_platform == 'win32'",
     ],
     extras_require={"dev": ["pytest>=7.0.0"]},
     entry_points={
