@@ -42,8 +42,8 @@ cli-anything-m1tune --json config get now.m1cfg "Ignition Timing Main" --display
 cli-anything-m1tune --json config cells now.m1cfg "Ignition Timing Main" 3,2,0=14.5 -o new.m1cfg --check PKG.m1pkg
 cli-anything-m1tune --json config diff now.m1cfg new.m1cfg
 cli-anything-m1tune --json config changes now.m1cfg new.m1cfg -o apply.m1cfg
-cli-anything-m1tune --json config import apply.m1cfg            # inspect only, cancels
-cli-anything-m1tune --json config import apply.m1cfg --yes      # really import
+cli-anything-m1tune --json config import apply.m1cfg            # opens/cancels the file dialog only
+cli-anything-m1tune --json config import apply.m1cfg --yes --verify-base now.m1cfg   # imports at once
 ```
 
 COM API (licence):
@@ -69,8 +69,12 @@ See `skills/SKILL.md` for the full agent guide and the safety rules, and
 * `package save|save-as|send` and `app exit` need `--yes`.
 * `M1TUNE_READONLY=1` blocks all writes.
 * Packages are never written directly; everything goes through Tune.
-* `config import` without `--yes` only walks the dialogs and cancels. With
-  `--yes` the open package changes, and Tune's Package Auto Save persists it.
+* Tune imports as soon as the file is opened; there is no confirmation.
+  `config import` without `--yes` only opens and cancels the file dialog.
+  With `--yes` the open package changes, and Tune's Package Auto Save persists it.
+* Never import a full export: on the real PC it reset every sensor
+  Calibration.Proxy to "Manual" and changed dependent tables. `config import`
+  refuses files with more than `--max-items` (20) items.
   Nothing reaches the ECU until the package is sent.
 * `config export/import` move the mouse and take the foreground: do not use
   the PC while they run.

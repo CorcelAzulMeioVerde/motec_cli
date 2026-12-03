@@ -515,6 +515,26 @@ def serialize(cfg: Config) -> str:
     return "\n".join(out) + "\n"
 
 
+# ---------------------------------------------------------------- merge
+def merge(base: Config, overlay: Config) -> Config:
+    """Copy of ``base`` with every item that ``overlay`` also has replaced by
+    overlay's version: what the package should look like after importing
+    ``overlay`` if Tune applied it literally."""
+    import copy
+    out = copy.deepcopy(base)
+    repl = {i.name: copy.deepcopy(i) for i in overlay.items()}
+
+    def walk(items):
+        for k, it in enumerate(items):
+            if isinstance(it, Group):
+                walk(it.items)
+            elif it.name in repl:
+                items[k] = repl[it.name]
+    for g in out.groups:
+        walk(g.items)
+    return out
+
+
 # ---------------------------------------------------------------- diff
 def diff(a: Config, b: Config, rel_tol: float = 0.0) -> dict:
     """Differences from ``a`` to ``b``. Numeric values compare with ``rel_tol``."""

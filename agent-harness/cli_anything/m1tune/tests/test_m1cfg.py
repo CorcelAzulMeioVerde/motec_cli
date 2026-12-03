@@ -295,3 +295,20 @@ def test_classify_dialog():
 def test_gui_refuses_off_windows():
     with pytest.raises(gui_backend.GuiError):
         gui_backend.TuneGui()
+
+
+def test_merge():
+    base = m1cfg.parse(SAMPLE)
+    over = m1cfg.parse(SAMPLE)
+    over.set_parameter("Logging.Rate", 32)
+    sub = over.subset(["Logging.Rate"])
+    merged = m1cfg.merge(base, sub)
+    assert merged.find("Logging.Rate").value == 32
+    assert base.find("Logging.Rate").value == 16          # base untouched
+    d = m1cfg.diff(base, merged)
+    assert [c["name"] for c in d["changed"]] == ["Logging.Rate"]
+
+
+def test_cli_import_refuses_big_file(cfg_path):
+    r, d = run("config", "import", cfg_path, "--yes", "--max-items", "3")
+    assert r.exit_code == 1 and "max-items" in d["error"]

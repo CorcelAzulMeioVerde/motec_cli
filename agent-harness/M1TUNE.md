@@ -67,13 +67,29 @@ user can click:
   items* / *Show difference items*, button *Export...* id 1) → Windows save
   dialog "Export M1 Configuration" (type *M1 Configuration (\*.m1cfg)*, file
   name box id 1148, *Save* id 1) → message box "Export Succeeded".
-* **File > Import Configuration...** → dialog sequence **not observed yet**.
-  `config import` without `--yes` walks it and cancels at the confirmation, so
-  the first run on the PC records it. Unknown dialogs are left open and
-  reported, never clicked.
+* **File > Import Configuration...** → Windows open dialog → **imports as
+  soon as Open is pressed, no confirmation** → "Import Results" (warnings
+  list, Close). Observed 2026-12-03 on Tune 1.5.0.439, unintentionally: the
+  first `config import` "inspect" mode assumed a confirmation step and
+  imported a full export into the open package (not saved by us, but Package
+  Auto Save is on).
+* **Importing a full export is not neutral.** Re-importing the package's own
+  export, unchanged, gave 59 warnings ("'X' axis is readonly and cannot be
+  imported", "'... Resource' is readonly") and a re-export then differed in
+  56 items plus 62 new ones: every sensor `...Calibration.Proxy` went from its
+  sensor (Bosch/CAN ...) to "Manual" (which exposes the manual calibration
+  items), and tables such as Engine.Efficiency.Value, Fuel.Mixture Aim.Main,
+  Fuel.Cylinder N Trim and Knock.* changed. Probable cause (not confirmed):
+  items are applied in file order, and setting a proxy/resource resets the
+  items that depend on it. Hence `config import` refuses files with more than
+  `--max-items` (20) items, and `--verify-base` re-exports after the import
+  and reports anything Tune changed beyond the file.
 * Menus: the menu bar is a custom `MtcCommandBar`; a mouse click on *File*
   opens a standard `#32768` popup. Its HMENU (MN_GETHMENU) gives the item
-  list; the item is clicked at `GetMenuItemRect`. Keyboard access keys are
+  list (and the enabled state); the click point is the UIA MenuItem rectangle,
+  and the element under that point is checked before clicking.
+  `GetMenuItemRect` is not used: on the PC's 125 % display it returned 96-DPI
+  coordinates and the click landed on another item ("Add Compare Package"). Keyboard access keys are
   ambiguous (*Open &ECU* and *&Export Configuration* share E) and keys typed
   into a focused grid can change values (Z, I, H, =, Backspace, Del, PgUp/PgDn,
   Space, F2), so the driver uses clicks only, with Alt+F only as a fallback to
@@ -101,8 +117,8 @@ values valid; 1167/1217 parameter names found, the 50 missing are
 
 ### Open questions for the GUI route
 
-1. The Import Configuration dialog sequence (first `config import` run records it).
-2. Whether Import accepts a partial file (only changed items, `config changes`)
-   or needs the full file. Both are supported; the partial file is the default
-   suggestion because it touches less.
+1. Whether a small partial import (one table, one parameter) changes only
+   that item. Needs a test on a throwaway copy of a package, with
+   `--verify-base`.
+2. Which items cascade (proxies, resources) and in what order Tune applies them.
 3. Whether Import respects security groups / locked items the same way the GUI does.

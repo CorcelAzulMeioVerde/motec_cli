@@ -818,23 +818,48 @@ def config_export(ctx, path, overwrite):
 
 @config.command("import")
 @click.argument("path", type=click.Path(exists=True, dir_okay=False))
-@click.option("--yes", is_flag=True, help="Really import (changes the open package).")
+@click.option("--yes", is_flag=True, help="Really import (changes the open package at once).")
+@click.option("--verify-base", type=click.Path(exists=True, dir_okay=False),
+              help="Export taken right before; after the import, export again and report every "
+                   "difference from BASE+PATH (what Tune changed beyond the file).")
+@click.option("--max-items", type=int, default=20, show_default=True,
+              help="Refuse files with more items than this (a full re-import was seen to reset "
+                   "sensor proxies and tables).")
 @click.pass_context
 @handle_errors
-def config_import(ctx, path, yes):
+def config_import(ctx, path, yes, verify_base, max_items):
     """File > Import Configuration from PATH.
 
-    Without --yes it walks the dialogs, cancels at the confirmation and reports
-    what Tune showed. With --yes it imports. M1 Tune's Package Auto Save then
-    persists the change into the package.
+    M1 Tune imports as soon as the file is opened; there is no confirmation.
+    Without --yes this only opens and cancels the file dialog. With --yes it
+    imports; Package Auto Save then writes it into the package. Import small
+    files from 'config changes', never a whole export.
     """
-    m1cfg.load(path)  # refuse files we cannot parse
+    cfg = m1cfg.load(path)
+    n = sum(1 for _ in cfg.items())
     if yes:
         guard_write(ctx, "import a configuration")
-    res = _gui(ctx).import_config(path, apply=yes)
+        if n > max_items:
+            raise BackendError(f"{path} has {n} items (> --max-items {max_items}). Importing a full "
+                               "export changed sensor proxies and tables on the real PC; import "
+                               "only the changes ('config changes BASE EDITED -o OUT').")
+    gui = _gui(ctx)
+    res = gui.import_config(path, apply=yes)
+    res["items_in_file"] = n
     if yes:
-        res["note"] = ("Imported into the open package. Tune's Package Auto Save will save it; "
-                       "nothing is sent to the ECU until you Send the package.")
+        res["note"] = ("Imported into the open package; Tune's Package Auto Save will save it. "
+                       "Nothing is sent to the ECU until the package is sent.")
+        if verify_base:
+            import tempfile
+            tmp = os.path.join(tempfile.mkdtemp(prefix="m1cfg-verify-"), "after.m1cfg")
+            gui.export_config(tmp)
+            expected = m1cfg.merge(m1cfg.load(verify_base), cfg)
+            d = m1cfg.diff(expected, m1cfg.load(tmp))
+            res["verify"] = {"after_export": tmp,
+                             "unexpected_changes": len(d["changed"]),
+                             "new_items": d["only_in_b"], "missing_items": d["only_in_a"],
+                             "changed": [{k: v for k, v in c.items() if k != "cells"}
+                                         for c in d["changed"]]}
     out(ctx).emit(res)
 
 

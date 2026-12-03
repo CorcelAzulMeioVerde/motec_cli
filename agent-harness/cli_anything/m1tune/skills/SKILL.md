@@ -52,15 +52,20 @@ $M --json config table-import new.m1cfg "Ignition Timing Main" ign.csv --in-plac
 $M --json config axis new.m1cfg "Idle Target" x 0,40,80 --in-place   # same site count as now
 $M --json config diff base.m1cfg new.m1cfg       # review with the user
 $M --json config changes base.m1cfg new.m1cfg -o apply.m1cfg   # only changed items
-$M --json config import apply.m1cfg              # walks dialogs, cancels, reports
-$M --json config import apply.m1cfg --yes        # imports into the open package
+$M --json config import apply.m1cfg              # only opens/cancels the file dialog
+$M --json config import apply.m1cfg --yes --verify-base base.m1cfg   # imports at once, then re-exports and reports surprises
 ```
 
 Rules for `config`:
 
 1. Always `config export` a fresh base right before editing; never edit an old export.
 2. Show `config diff` to the user and get an explicit OK before `config import --yes`.
-   Tune's Package Auto Save then writes the change into the package.
+   Tune imports the moment the file is opened (no confirmation) and Package
+   Auto Save then writes it into the package.
+   **Never import a whole export**: it resets sensor Calibration.Proxy items to
+   "Manual" and changes dependent tables. Import only `config changes` output
+   (the CLI refuses more than `--max-items`, default 20). Always pass
+   `--verify-base` and show the user any `unexpected_changes`.
 3. Pass `--check PKG.m1pkg` (the package that is open) to validate min/max and enum options.
 4. Axis edits keep the number of sites; resizing an axis must be done in Tune.
 5. `export`/`import` move the mouse: the PC must not be in use. If a dialog is

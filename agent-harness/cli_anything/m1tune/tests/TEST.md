@@ -142,7 +142,7 @@ New: `core/m1cfg.py`, `utils/gui_backend.py`, CLI group `config`,
 
 ```
 M1TUNE_TEST_CFG=<real export> pytest -q cli_anything/m1tune/tests
-87 passed, 8 skipped in 0.36s        (skips: COM E2E x5, GUI E2E x2, real .m1pkg x1)
+89 passed, 8 skipped in 0.43s        (skips: COM E2E x5, GUI E2E x2, real .m1pkg x1)
 ```
 
 Real export from the PC (2,802,831 bytes, 1217 parameters, 162 tables, 31842
@@ -151,5 +151,21 @@ values re-encode to the same text, CSV export → import of
 `Ignition.Timing.Main` (31×21×2) gives a byte-identical file. Checked against
 the package catalog: 397/397 enum values are valid options; units match.
 
-**Not yet verified:** `config export`, `config import`, `config gui-status` on
-the real Tune window (`test_gui_e2e.py`).
+### Real Tune window — 2026-12-03, DESKTOP-FIFTUDQ, M1 Tune 1.5.0.439, 125 % display
+
+* install of 0.2.0 (pywinauto) OK; offline suite 85 passed, 10 skipped.
+* `config gui-status`: pid, title "M142 #34565 SN83 - MoTeC M1 Tune ...", no dialogs.
+* `config export` (bb954e0) **failed**: the click hit "Add Compare Package"
+  (opened "Select Compare Packages", cancelled). Cause: GetMenuItemRect gives
+  96-DPI coordinates on a 125 % display. With the click taken from the UIA
+  rectangle: export OK, 2,802,831 bytes, 1217/162/31842, identical (diff empty)
+  to the earlier manual export.
+* `config import` without `--yes` (bb954e0 logic) **imported**: Tune has no
+  confirmation step. Result dialog "Import Results", 59 warnings (readonly axes
+  and resources). Re-export differed: 56 changed + 62 new items (sensor proxies
+  → Manual, Engine.Efficiency.Value, Fuel.Mixture Aim.Main, cylinder trims,
+  Knock.*). The package was left modified and unsaved for the user to discard.
+
+Fixed after this run: UIA-based menu click with an element-under-point check;
+`import` without `--yes` cancels the file dialog; `--max-items` guard;
+`--verify-base`. The fixed GUI code has **not** been re-run on the PC yet.

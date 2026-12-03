@@ -12,9 +12,13 @@ What was observed on M1 Tune 1.5 (see ``M1TUNE.md``):
 * Export: dialog "Export Configuration" (radio "Export All Items", button
   "Export..." id 1) -> Windows save dialog "Export M1 Configuration" (file
   name edit id 1148, save button id 1) -> message box "Export Succeeded"
-* Import: the dialog sequence has NOT been observed yet. ``import_config``
-  handles the dialogs it recognises and stops, leaving the dialog open and
-  reporting its controls, on anything else.
+* Import (observed 2026-12-03, Tune 1.5.0.439): Windows open dialog, and
+  pressing Open imports at once (no confirmation), then "Import Results"
+  (warnings list, Close button). Importing a full export is NOT neutral:
+  sensor ``Calibration.Proxy`` items were reset to "Manual" and dependent
+  tables changed. Import only small files with the items you mean to change.
+* the click point of a menu item comes from UIA (physical pixels);
+  GetMenuItemRect returned 96-DPI coordinates on a 125 % display.
 
 Fragile by nature: a Tune update that renames a menu item or dialog breaks it,
 with a clear error naming what was not found.
@@ -32,6 +36,7 @@ MENU_IMPORT = "Import Configuration..."
 EXPORT_DIALOG = "Export Configuration"
 EXPORT_SAVE_DIALOG = "Export M1 Configuration"
 EXPORT_OK_DIALOG = "Export Succeeded"
+IMPORT_RESULT_DIALOG = "Import Results"
 FILE_NAME_ID = "1148"      # file name box in the common file dialogs
 OK_ID = "1"                # IDOK: Save / Open / Export... / Import...
 CANCEL_ID = "2"            # IDCANCEL
@@ -46,7 +51,7 @@ class GuiError(RuntimeError):
 
 # ---------------------------------------------------------------- pure helpers (tested on any OS)
 def menu_text(s: str) -> str:
-    """'&Export Configuration...\\tCtrl+E' -> 'Export Configuration...'"""
+    """'&Save Package\\tCtrl+S' -> 'Save Package'"""
     s = s.split("\t", 1)[0]
     return re.sub(r"&(.)", r"\1", s).strip()
 
@@ -169,9 +174,10 @@ class TuneGui:
     def import_config(self, path: str, apply: bool = False) -> dict:
         """File > Import Configuration with ``path``.
 
-        ``apply=False`` (inspect): walks the dialogs up to the confirmation and
-        cancels, returning what each dialog showed. ``apply=True`` confirms.
-        Any dialog it does not recognise is left open and reported.
+        Observed on Tune 1.5.0.439: there is NO confirmation. Pressing Open in
+        the file dialog imports at once, then "Import Results" lists warnings.
+        So ``apply=False`` opens the file dialog and cancels it without typing
+        anything; ``apply=True`` imports and returns the result dialog's text.
         """
         self._need()
         path = os.path.abspath(path)
@@ -179,48 +185,30 @@ class TuneGui:
             raise GuiError(f"{path} not found")
         self._require_idle()
         self._menu(MENU_IMPORT)
-        seen: list[dict] = []
-        handled: set = set()
-        result = {"path": path, "applied": False, "dialogs": seen,
+        fd = self._wait_dialog(lambda t: True, "the Import Configuration file dialog")
+        controls = self.dump(fd["handle"])
+        if classify_dialog(controls) != "file":
+            raise GuiError(f"expected a file dialog after Import Configuration, got {fd['title']!r}: "
+                           f"{dialog_texts(controls)}; it was left open, nothing was clicked")
+        result = {"path": path, "applied": False, "file_dialog": fd["title"],
                   "tune_title": self.main.window_text()}
-        deadline = time.time() + self.timeout * 3
-        while time.time() < deadline:
-            try:
-                d = self._wait_dialog(lambda t: True, "an import dialog", exclude=handled,
-                                      timeout=self.timeout if not seen else 5.0)
-            except GuiError:
-                if seen:
-                    return result     # no more dialogs
-                raise
-            handled.add(d["handle"])
-            controls = self.dump(d["handle"])
-            kind = classify_dialog(controls)
-            entry = {"title": d["title"], "kind": kind, "texts": dialog_texts(controls)}
-            seen.append(entry)
-            w = self._uia(d)
-            if kind == "file":
-                self._fill_file_dialog(d, path)
-                entry["action"] = "file name entered, Open"
-            elif kind == "select":
-                entry["controls"] = _short(controls)
-                if not apply:
-                    w.child_window(auto_id=CANCEL_ID, control_type="Button").click_input()
-                    entry["action"] = "cancelled (inspect mode)"
-                    return result
-                radio = [c for c in controls
-                         if c["ct"] == "RadioButton" and c["name"].endswith("All Items")]
-                w.child_window(title=radio[0]["name"], control_type="RadioButton").click_input()
-                w.child_window(auto_id=OK_ID, control_type="Button").click_input()
-                entry["action"] = f"{radio[0]['name']}, confirmed"
-                result["applied"] = True
-            elif kind == "message":
-                w.child_window(control_type="Button", found_index=0).click_input()
-                entry["action"] = "acknowledged"
-            else:
-                entry["controls"] = _short(controls)
-                entry["action"] = "left open for a person"
-                raise GuiError(f"unrecognised dialog {d['title']!r} ({kind}): "
-                               f"{entry['texts']}; nothing was clicked in it")
+        if not apply:
+            self._uia(fd).child_window(auto_id=CANCEL_ID, control_type="Button").click_input()
+            self._wait_gone(fd["handle"])
+            result["note"] = ("file dialog cancelled; Tune imports immediately on Open, "
+                              "so nothing past this point can be previewed")
+            return result
+        self._fill_file_dialog(fd, path)
+        res = self._wait_dialog(lambda t: True, "the import result", exclude={fd["handle"]},
+                                timeout=self.timeout * 3)
+        rc = self.dump(res["handle"])
+        result.update(applied=True, result_dialog=res["title"], messages=_dialog_strings(rc))
+        if res["title"] != IMPORT_RESULT_DIALOG:
+            raise GuiError(f"unexpected dialog after import: {res['title']!r} "
+                           f"{dialog_texts(rc)}; it was left open. The import may have happened.")
+        btn = [c for c in rc if c["ct"] == "Button" and c["name"] in ("Close", "OK", "Fechar")]
+        if btn:
+            self._uia(res).child_window(title=btn[0]["name"], control_type="Button").click_input()
         return result
 
     # ------------------------------------------------ internals
@@ -241,31 +229,61 @@ class TuneGui:
             raise GuiError("M1 Tune's main window is disabled (busy or modal)")
 
     def _menu(self, item: str):
-        """Open File and click ``item`` in the popup."""
-        from pywinauto import mouse
+        """Open File and click ``item`` in the popup.
+
+        The click position comes from the UIA MenuItem rectangle (physical
+        pixels). GetMenuItemRect is NOT used: on a 125 % display it returned
+        96-DPI coordinates and the click hit a different item. Before clicking,
+        the element under the target point must be the wanted item.
+        """
+        from pywinauto import Desktop, mouse
         from pywinauto.findwindows import find_elements
         self.main.set_focus()
-        file_btn = None
+        hits = []
         for ct in ("MenuItem", "Button"):
             hits = self.main.descendants(title="File", control_type=ct)
             if hits:
-                file_btn = hits[0]
                 break
-        if file_btn is not None:
-            file_btn.click_input()
-        else:
-            self.main.type_keys("%f", set_foreground=True)
+        if not hits:
+            raise GuiError("the File menu button was not found in the Tune window")
+        hits[0].click_input()
         popup = None
         end = time.time() + 5
         while time.time() < end and popup is None:
-            pops = find_elements(backend="win32", class_name="#32768", visible_only=True)
+            pops = find_elements(backend="win32", class_name="#32768", visible_only=True,
+                                 process=self.pid)
             popup = pops[0] if pops else None
             if popup is None:
                 time.sleep(0.1)
         if popup is None:
             raise GuiError("the File menu did not open")
-        _idx, rect = _menu_item(popup.handle, item)
-        mouse.click(coords=((rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2))
+        _menu_item_state(popup.handle, item)          # exists and is enabled
+        pw = Desktop(backend="uia").window(handle=popup.handle)
+        items = [m for m in pw.descendants(control_type="MenuItem")
+                 if menu_text(m.element_info.name or "") == item]
+        if len(items) != 1:
+            self._close_menu()
+            raise GuiError(f"menu item {item!r} found {len(items)} times via UI Automation")
+        r = items[0].rectangle()
+        x, y = (r.left + r.right) // 2, (r.top + r.bottom) // 2
+        under = Desktop(backend="uia").from_point(x, y)
+        if menu_text(under.element_info.name or "") != item:
+            self._close_menu()
+            raise GuiError(f"refusing to click: the point for {item!r} is over "
+                           f"{under.element_info.name!r}")
+        mouse.click(coords=(x, y))
+
+    def _close_menu(self):
+        from pywinauto import keyboard
+        keyboard.send_keys("{ESC}{ESC}")   # only while the popup menu has focus
+
+    def _wait_gone(self, handle, timeout: float = 5.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            if all(d["handle"] != handle for d in self.dialogs()):
+                return
+            time.sleep(0.1)
+        raise GuiError("dialog did not close")
 
     def _wait_dialog(self, match, what: str, exclude=frozenset(), timeout: float | None = None) -> dict:
         end = time.time() + (timeout or self.timeout)
@@ -287,29 +305,36 @@ class TuneGui:
 
 
 # ---------------------------------------------------------------- win32 helpers
-def _menu_item(popup_hwnd: int, wanted: str):
+def _menu_item_state(popup_hwnd: int, wanted: str) -> int:
+    """Index of ``wanted`` in the popup's HMENU; raises if missing or disabled."""
     import ctypes
-    from ctypes import wintypes
     u = ctypes.windll.user32
     hmenu = u.SendMessageW(popup_hwnd, MN_GETHMENU, 0, 0)
     if not hmenu:
         raise GuiError("could not read the File menu")
-    n = u.GetMenuItemCount(hmenu)
     names = []
-    for i in range(n):
+    for i in range(u.GetMenuItemCount(hmenu)):
         buf = ctypes.create_unicode_buffer(256)
         u.GetMenuStringW(hmenu, i, buf, 256, 0x400)  # MF_BYPOSITION
         text = menu_text(buf.value)
         names.append(text)
         if text == wanted:
-            state = u.GetMenuState(hmenu, i, 0x400)
-            if state & (MF_GRAYED | MF_DISABLED):
+            if u.GetMenuState(hmenu, i, 0x400) & (MF_GRAYED | MF_DISABLED):
                 raise GuiError(f"menu item {wanted!r} is disabled")
-            r = wintypes.RECT()
-            if not u.GetMenuItemRect(None, hmenu, i, ctypes.byref(r)):
-                raise GuiError(f"could not locate menu item {wanted!r}")
-            return i, (r.left, r.top, r.right, r.bottom)
+            return i
     raise GuiError(f"menu item {wanted!r} not found in File menu: {[x for x in names if x]}")
+
+
+def _dialog_strings(controls: list[dict]) -> list[str]:
+    """Every non-empty text in a dialog (messages, list rows), minus buttons/chrome."""
+    skip = {"Button", "TitleBar", "ScrollBar", "Thumb", "Window", "Pane", "Image"}
+    seen, out = set(), []
+    for c in controls:
+        n = (c.get("name") or "").strip()
+        if n and c.get("ct") not in skip and n not in seen:
+            seen.add(n)
+            out.append(n)
+    return out
 
 
 def _exe_of(pid: int) -> str:
