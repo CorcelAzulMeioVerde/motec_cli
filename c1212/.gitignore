@@ -1,0 +1,8 @@
+__pycache__/
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+# real dash configurations and their exports stay on the user's PC
+*.c1212v65
+*_userdata.json
